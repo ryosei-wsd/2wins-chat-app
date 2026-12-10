@@ -1,7 +1,9 @@
-from fastapi import FastAPI
-from pydantic import BaseModel
+
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field, ConfigDict
 from database import init_db, get_connection
 from fastapi.middleware.cors import CORSMiddleware
+import sqlite3
 
 app = FastAPI()
 
@@ -9,51 +11,82 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3000"],
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
 )
+
 
 @app.get("/")
 def home():
     return {"message": "Hello FastAPI!"}
 
+
 class Message(BaseModel):
-    username: str
-    text: str
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    username: str = Field(min_length=1, max_length=30)
+    text: str = Field(min_length=1, max_length=500)
 
 
 @app.post("/messages")
 def create_message(message: Message):
     conn = get_connection()
 
-    cursor = conn.execute(
-        "INSERT INTO messages (username, text) VALUES (?, ?)",
-        (message.username, message.text)
-    )
+    try:
+        cursor = conn.execute(
+            "INSERT INTO messages (username, text) VALUES (?, ?)",
+            (message.username, message.text)
+        )
 
-    conn.commit()
+        conn.commit()
 
-    message_id = cursor.lastrowid
+        return {
+            "id": cursor.lastrowid,
+            "username": message.username,
+            "text": message.text
+        }
 
-    conn.close()
+    except sqlite3.Error:
+        conn.rollback()
+        raise HTTPException(
+            status_code=500,
+            detail="メッセージの保存に失敗しました"
+        )
 
-    return {
-        "id": message_id,
-        "username": message.username,
-        "text": message.text
-    }
+    finally:
+        conn.close()
+
+
 
 @app.get("/messages")
 def get_messages():
     conn = get_connection()
 
-    messages = conn.execute(
-        "SELECT * FROM messages ORDER BY id"
-    ).fetchall()
+    try:
+        messages = conn.execute(
+            """
+            SELECT *
+            FROM (
+                SELECT *
+                FROM messages
+                ORDER BY id DESC
+                LIMIT 100
+            )
+            ORDER BY id ASC
+            """
+        ).fetchall()
 
-    conn.close()
+        return [dict(message) for message in messages]
 
-    return [dict(message) for message in messages]
+    except sqlite3.Error:
+        raise HTTPException(
+            status_code=500,
+            detail="メッセージの取得に失敗しました"
+        )
+
+    finally:
+        conn.close()
+
 
 
 init_db()
