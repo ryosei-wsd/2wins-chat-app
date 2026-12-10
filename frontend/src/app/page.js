@@ -64,6 +64,7 @@ export default function Home() {
   // 最新メッセージへの自動スクロール
   useEffect(() => {
     if (!currentUser || !initialMessagesLoaded) return;
+    if (!isNearBottom.current) return;
 
     requestAnimationFrame(() => {
       if (messageListRef.current) {
